@@ -156,7 +156,7 @@ type SessionService interface {
 }
 
 type sessionMessageOptionsSender interface {
-	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
+	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryOutcome, error)
 }
 
 // ActivityRecorder applies an agent activity-state signal to a session. It is
@@ -2622,13 +2622,14 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	message := domain.SanitizeControlChars(in.Message)
 	name := senderName(r, in.SenderName, in.SenderSessionID)
 	var err error
+	var outcome ports.MessageDeliveryOutcome
 	if in.UserAuthored || in.SenderSessionID != "" || name != "" {
 		sender, ok := c.Svc.(sessionMessageOptionsSender)
 		if !ok {
 			apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
 			return
 		}
-		err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name})
+		outcome, err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name})
 	} else {
 		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
 	}
@@ -2651,11 +2652,18 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	if recorder, ok := c.Svc.(UserMessageRecorder); ok {
 		recordUserMessage(r.Context(), recorder, sessionID(r), in.SenderSessionID, false)
 	}
-	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message}
+	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message, Delivery: sendDelivery(outcome)}
 	if rec, getErr := c.Svc.GetRecord(r.Context(), sessionID(r)); getErr == nil {
 		response.URL = sessionLinkURL(c.HostID, rec.ProjectID, rec.ID)
 	}
 	envelope.WriteJSON(w, http.StatusOK, response)
+}
+
+func sendDelivery(outcome ports.MessageDeliveryOutcome) *SendSessionMessageDelivery {
+	if outcome.Kind == "" {
+		return nil
+	}
+	return &SendSessionMessageDelivery{Outcome: string(outcome.Kind), TurnID: outcome.TurnID, QueuePosition: outcome.QueuePosition}
 }
 
 func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request) {
