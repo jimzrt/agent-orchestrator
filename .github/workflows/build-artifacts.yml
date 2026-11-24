@@ -307,24 +307,10 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # Not in the matrix: Linux arm64 has no desktop app, only the headless host package.
-  host-linux-arm64:
-    uses: ./.github/workflows/linux-arm64-host.yml
-    with:
-      ref: ${{ inputs.ref }}
-      version: ${{ inputs.version }}
-
-  # Headless host packages for macOS (unsigned, like the app) and Linux x64.
-  host-packages:
-    uses: ./.github/workflows/host-packages.yml
-    with:
-      ref: ${{ inputs.ref }}
-      version: ${{ inputs.version }}
-
   # Merge the per-platform digest fragments into one digests.json artifact so
   # a downstream consumer reads every expected hash from a single file.
   digests:
-    needs: [build, host-linux-arm64, host-packages]
+    needs: [build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
